@@ -38,6 +38,7 @@ export function AccountPick({
   onStart: (repos: GhRepo[]) => void;
 }) {
   const [showForks, setShowForks] = useState(false);
+  const [showArchived, setShowArchived] = useState(true);
   const [sinceYear, setSinceYear] = useState('any');
   const [picked, setPicked] = useState(() => new Set(repos.filter(defaultPick).map((r) => r.fullName)));
 
@@ -47,11 +48,12 @@ export function AccountPick({
   }, [repos]);
 
   const visible = repos.filter(
-    (r) => (showForks || !r.fork) && (sinceYear === 'any' || (r.pushedAt ?? '') >= `${sinceYear}-01-01`),
+    (r) => (showForks || !r.fork) && (showArchived || !r.archived) && (sinceYear === 'any' || (r.pushedAt ?? '') >= `${sinceYear}-01-01`),
   );
   const chosen = visible.filter((r) => picked.has(r.fullName) && r.sizeKb > 0);
   const totalKb = chosen.reduce((n, r) => n + r.sizeKb, 0);
   const forks = repos.filter((r) => r.fork).length;
+  const archived = repos.filter((r) => r.archived && (showForks || !r.fork)).length;
 
   const toggle = (r: GhRepo) =>
     setPicked((prev) => {
@@ -100,6 +102,12 @@ export function AccountPick({
               <label className="check">
                 <input type="checkbox" checked={showForks} onChange={(e) => setShowForks(e.target.checked)} />
                 Mostrar {plural(forks, 'fork', 'forks')}
+              </label>
+            )}
+            {archived > 0 && (
+              <label className="check">
+                <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+                Incluir {plural(archived, 'arquivado', 'arquivados')}
               </label>
             )}
             <span className="account-bulk">

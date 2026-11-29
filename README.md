@@ -63,6 +63,7 @@ Na tela de escolha:
 
 - Forks começam desmarcados (trazem o histórico do projeto original) e ficam escondidos até marcar **Mostrar forks**.
 - Repositórios acima de 50 MB começam desmarcados, e os vazios não podem ser escolhidos.
+- Desmarcar **Incluir arquivados** tira da lista os repositórios arquivados.
 - **Com atividade desde** esconde repositórios sem push desde o ano escolhido, o que poupa download quando a retrospectiva é de um ano só.
 
 Os repositórios são baixados um de cada vez, pelo mesmo proxy, num único worker, com o andamento de cada um na tela. Um repositório que falha fica de fora e aparece listado depois; **Parar e usar os já baixados** encerra a fila após o download atual. Commits repetidos em mais de um repositório contam uma vez, e os arquivos aparecem com o nome do repositório na frente (`app/src/index.ts`).
