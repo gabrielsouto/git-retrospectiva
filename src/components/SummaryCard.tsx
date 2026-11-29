@@ -32,8 +32,11 @@ export function SummaryCard({ s }: { s: Stats }) {
     { label: 'Dias ativos', value: fmt(s.activeDays) },
     { label: 'Maior sequência', value: plural(s.longestStreak.length, 'dia', 'dias') },
     { label: 'Linguagem', value: s.languages[0]?.name ?? '—' },
-    { label: 'Horário de pico', value: `${peak}h` },
+    s.repoCount > 1 ? { label: 'Repositórios', value: fmt(s.repoCount) } : { label: 'Horário de pico', value: `${peak}h` },
   ];
+  const foot = s.repos[0]
+    ? { label: 'Repositório nº 1', title: s.repos[0].name, value: s.repos[0].name }
+    : s.topFiles[0] && { label: 'Arquivo nº 1', title: s.topFiles[0].path, value: s.topFiles[0].path.split('/').pop()! };
 
   return (
     <div className="center">
@@ -46,7 +49,7 @@ export function SummaryCard({ s }: { s: Stats }) {
       >
         <div className="card-head">
           <span className="card-kicker">Git Retrospectiva · {s.periodLabel}</span>
-          <h2>{s.repoName}</h2>
+          <h2>{s.repoCount > 1 ? `@${s.repoName}` : s.repoName}</h2>
           <span className="card-who">{s.authorLabel}</span>
         </div>
         <div className="card-persona">
@@ -61,10 +64,10 @@ export function SummaryCard({ s }: { s: Stats }) {
             </motion.div>
           ))}
         </dl>
-        {s.topFiles[0] && (
+        {foot && (
           <div className="card-foot">
-            <span>Arquivo nº 1</span>
-            <strong title={s.topFiles[0].path}>{breakable(s.topFiles[0].path.split('/').pop()!)}</strong>
+            <span>{foot.label}</span>
+            <strong title={foot.title}>{breakable(foot.value)}</strong>
           </div>
         )}
       </motion.div>

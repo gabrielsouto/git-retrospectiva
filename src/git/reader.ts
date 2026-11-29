@@ -6,7 +6,13 @@ import type { Commit, FileChange } from './types';
 
 export const GITDIR = '/.git';
 const MAX_BLOB_BYTES = 1024 * 1024;
-const cache = {};
+// One isomorphic-git cache per repository, so closing a repository frees its packfiles.
+const caches = new WeakMap<MemoryFs, object>();
+function cacheFor(fs: MemoryFs) {
+  let c = caches.get(fs);
+  if (!c) caches.set(fs, (c = {}));
+  return c;
+}
 
 const PHASES: Record<string, string> = {
   'Counting objects': 'Contando objetos no servidor',
@@ -35,7 +41,7 @@ export async function cloneRemote(
       singleBranch: true,
       noCheckout: true,
       noTags: true,
-      cache,
+      cache: cacheFor(fs),
       onProgress: (e) => onProgress(PHASES[e.phase] ?? e.phase, e.loaded, e.total ?? 0),
     });
   } catch (e) {
@@ -53,7 +59,7 @@ export async function cloneRemote(
 export async function readCommits(fs: MemoryFs): Promise<Commit[]> {
   let entries;
   try {
-    entries = await git.log({ fs, gitdir: GITDIR, ref: 'HEAD', cache });
+    entries = await git.log({ fs, gitdir: GITDIR, ref: 'HEAD', cache: cacheFor(fs) });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (/shallow|Could not find/i.test(message)) {
@@ -77,7 +83,7 @@ type TreeEntry = { path: string; oid: string; type: string };
 
 async function readTree(fs: MemoryFs, oid: string | null): Promise<TreeEntry[]> {
   if (!oid) return [];
-  const { tree } = await git.readTree({ fs, gitdir: GITDIR, oid, cache });
+  const { tree } = await git.readTree({ fs, gitdir: GITDIR, oid, cache: cacheFor(fs) });
   return tree;
 }
 
@@ -102,17 +108,17 @@ async function diffTrees(fs: MemoryFs, a: string | null, b: string | null, prefi
 
 async function readText(fs: MemoryFs, oid: string | null): Promise<string | null | 'binary' | 'large'> {
   if (!oid) return null;
-  const { blob } = await git.readBlob({ fs, gitdir: GITDIR, oid, cache });
+  const { blob } = await git.readBlob({ fs, gitdir: GITDIR, oid, cache: cacheFor(fs) });
   if (blob.byteLength > MAX_BLOB_BYTES) return 'large';
   if (isBinary(blob)) return 'binary';
   return new TextDecoder().decode(blob);
 }
 
 export async function diffCommit(fs: MemoryFs, hash: string): Promise<FileChange[]> {
-  const { commit } = await git.readCommit({ fs, gitdir: GITDIR, oid: hash, cache });
+  const { commit } = await git.readCommit({ fs, gitdir: GITDIR, oid: hash, cache: cacheFor(fs) });
   let parentTree: string | null = null;
   if (commit.parent[0]) {
-    const parent = await git.readCommit({ fs, gitdir: GITDIR, oid: commit.parent[0], cache }).catch(() => null);
+    const parent = await git.readCommit({ fs, gitdir: GITDIR, oid: commit.parent[0], cache: cacheFor(fs) }).catch(() => null);
     parentTree = parent?.commit.tree ?? null;
   }
   const changed: [string, string | null, string | null][] = [];

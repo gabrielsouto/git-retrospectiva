@@ -65,8 +65,9 @@ function Intro({ s }: { s: Stats }) {
         🎁
       </motion.div>
       <Kicker delay={0.4}>Retrospectiva de {s.periodLabel}</Kicker>
-      <Big delay={0.6}>{s.repoName}</Big>
+      <Big delay={0.6}>{s.repoCount > 1 ? `@${s.repoName}` : s.repoName}</Big>
       <Note delay={1.1}>
+        {s.repoCount > 1 && `${plural(s.repoCount, 'repositório', 'repositórios')} juntos. `}
         {s.authorLabel === 'todo o time' ? 'Vamos ver o que o time construiu.' : `Preparado para ${s.authorLabel}.`}{' '}
         <span className="tap-hint">Toque para avançar.</span>
       </Note>
@@ -390,7 +391,7 @@ function Contributors({ s }: { s: Stats }) {
   const heights = [100, 72, 52];
   return (
     <div className="center wide">
-      <Kicker>O pódio do repositório</Kicker>
+      <Kicker>{s.repoCount > 1 ? 'O pódio da conta' : 'O pódio do repositório'}</Kicker>
       <div className="podium">
         {order.map((i, k) => (
           <div key={podium[i].email} className="podium-col">
@@ -499,6 +500,82 @@ function Highlights({ s }: { s: Stats }) {
   );
 }
 
+function Repos({ s }: { s: Stats }) {
+  const top = s.repos.slice(0, 7);
+  const max = top[0]?.commits || 1;
+  const rest = s.repos.length - top.length;
+  return (
+    <div className="center wide">
+      <Kicker>Você commitou em</Kicker>
+      <Big delay={0.2}>
+        <span className="huge">
+          <CountUp to={s.repoCount} />
+        </span>
+        <span className="unit">{s.repoCount === 1 ? 'repositório' : 'repositórios'}</span>
+      </Big>
+      <ol className="ranking repos">
+        {top.map((r, i) => (
+          <motion.li key={r.name} {...rise(0.7 + i * 0.12)}>
+            <span className="rank">{i + 1}</span>
+            <span className="rank-name" title={r.name}>
+              <span>{breakable(r.name)}</span>
+              {r.language && <small style={{ color: r.color === '#292929' ? undefined : r.color }}>{r.language}</small>}
+            </span>
+            <span className="rank-track">
+              <motion.span
+                className="rank-bar"
+                style={{ background: r.color === '#292929' || r.color === '#8b8b9a' ? 'var(--accent)' : r.color }}
+                initial={{ width: 0 }}
+                animate={{ width: `${Math.max(2, (r.commits / max) * 100)}%` }}
+                transition={{ delay: 0.9 + i * 0.12, duration: 0.9 }}
+              />
+            </span>
+            <span className="rank-value">{fmt(r.commits)}</span>
+          </motion.li>
+        ))}
+      </ol>
+      {top[0] && (
+        <Note delay={1.9}>
+          {top[0].name} foi o favorito, com {pct(top[0].share)} dos commits.
+          {rest > 0 && ` E mais ${plural(rest, 'repositório', 'repositórios')} na lista.`}
+        </Note>
+      )}
+    </div>
+  );
+}
+
+function NewRepos({ s }: { s: Stats }) {
+  const list = s.newRepos.slice(0, 8);
+  return (
+    <div className="center wide">
+      <motion.div className="intro-orb" initial={{ scale: 0, rotate: -40 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 140, damping: 12 }}>
+        🌱
+      </motion.div>
+      <Kicker delay={0.3}>Projetos que nasceram em {s.periodLabel}</Kicker>
+      <Big delay={0.5}>
+        <span className="huge">
+          <CountUp to={s.newRepos.length} delay={0.5} />
+        </span>
+        <span className="unit">{s.newRepos.length === 1 ? 'projeto novo' : 'projetos novos'}</span>
+      </Big>
+      <div className="sprouts">
+        {list.map((r, i) => (
+          <motion.span
+            key={r.name}
+            initial={{ opacity: 0, y: 20, scale: 0.6 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ delay: 1 + i * 0.15, type: 'spring', stiffness: 180, damping: 14 }}
+          >
+            <strong>{breakable(r.name)}</strong>
+            <small>{fmtDate(r.dateKey)}</small>
+          </motion.span>
+        ))}
+      </div>
+      {s.newRepos.length > list.length && <Note delay={2.4}>E mais {s.newRepos.length - list.length}.</Note>}
+    </div>
+  );
+}
+
 function Tree({ s }: { s: Stats }) {
   return (
     <div className="center full">
@@ -511,6 +588,8 @@ function Tree({ s }: { s: Stats }) {
 export function buildSlides(s: Stats): StorySlide[] {
   const slides: (StorySlide | false)[] = [
     { id: 'intro', duration: 5, background: g('#1e0b3a', '#5b1fa8'), render: () => <Intro s={s} /> },
+    s.repos.length > 1 && { id: 'repos', duration: 8, background: g('#06222e', '#0e7c86'), render: () => <Repos s={s} /> },
+    s.newRepos.length > 0 && { id: 'new-repos', duration: 6, background: g('#0d2606', '#4c9a12'), render: () => <NewRepos s={s} /> },
     { id: 'commits', duration: 6, background: g('#04261a', '#0f8a4f'), render: () => <Commits s={s} /> },
     s.linesAdded + s.linesRemoved > 0 && { id: 'lines', duration: 7, background: g('#0b1a3a', '#1b4fd6'), render: () => <Lines s={s} /> },
     s.days.length > 0 && { id: 'heatmap', duration: 8, background: g('#071f1a', '#0c5c4a'), render: () => <Heatmap s={s} /> },

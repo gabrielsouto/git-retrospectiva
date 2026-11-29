@@ -8,17 +8,20 @@ export type WorkerSource =
   | { kind: 'files'; files: { path: string; file: File }[] }
   | { kind: 'url'; url: string; corsProxy: string };
 
+/** One worker can hold many repositories at once, each under its own id. */
 export type WorkerRequest =
-  | { type: 'open'; source: WorkerSource }
-  | { type: 'diff'; hashes: string[] };
+  | { type: 'open'; id: string; source: WorkerSource }
+  | { type: 'diff'; id: string; hashes: string[] }
+  | { type: 'close'; id: string };
 
 export type WorkerResponse =
   | { type: 'progress'; label: string; done: number; total: number }
   | { type: 'opened'; name: string; commits: Commit[] }
   | { type: 'diffs'; results: { hash: string; files: FileChange[] }[] }
+  | { type: 'closed' }
   | { type: 'error'; message: string };
 
-let fs: MemoryFs | null = null;
+const repos = new Map<string, MemoryFs>();
 
 function post(msg: WorkerResponse) {
   self.postMessage(msg);
@@ -87,21 +90,28 @@ async function indexRemote(url: string, corsProxy: string) {
   return { index, name };
 }
 
-async function open(source: WorkerSource) {
+async function open(id: string, source: WorkerSource) {
   const { index, name } =
     source.kind === 'handle'
       ? await indexHandle(source.handle)
       : source.kind === 'url'
         ? await indexRemote(source.url, source.corsProxy)
         : indexFiles(source.files);
-  fs = index;
   if (!index.has(`${GITDIR}/HEAD`)) throw new Error('Arquivo .git/HEAD não encontrado.');
+  repos.set(id, index);
   post({ type: 'progress', label: 'Lendo o histórico', done: 0, total: 0 });
-  const commits = await readCommits(index);
+  let commits: Commit[];
+  try {
+    commits = await readCommits(index);
+  } catch (e) {
+    repos.delete(id);
+    throw e;
+  }
   post({ type: 'opened', name, commits });
 }
 
-async function diff(hashes: string[]) {
+async function diff(id: string, hashes: string[]) {
+  const fs = repos.get(id);
   if (!fs) throw new Error('Repositório não aberto');
   const results: { hash: string; files: FileChange[] }[] = [];
   for (let i = 0; i < hashes.length; i++) {
@@ -117,8 +127,13 @@ async function diff(hashes: string[]) {
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   try {
-    if (ev.data.type === 'open') await open(ev.data.source);
-    else await diff(ev.data.hashes);
+    const req = ev.data;
+    if (req.type === 'open') await open(req.id, req.source);
+    else if (req.type === 'diff') await diff(req.id, req.hashes);
+    else {
+      repos.delete(req.id);
+      post({ type: 'closed' });
+    }
   } catch (e) {
     post({ type: 'error', message: e instanceof Error ? e.message : String(e) });
   }

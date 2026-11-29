@@ -7,6 +7,17 @@ export interface Filters {
   period: Period;
   /** Author email, or null for everyone. */
   email: string | null;
+  /** Several emails of the same person; takes precedence over `email`. */
+  emails?: string[];
+}
+
+export interface RepoShare {
+  name: string;
+  commits: number;
+  lines: number;
+  share: number;
+  language: string;
+  color: string;
 }
 
 export interface CommitRef {
@@ -55,6 +66,12 @@ export interface Stats {
   latestCommit: CommitRef | null;
   shortestMessage: CommitRef | null;
   personality: Personality;
+  /** How many repositories have commits in the selection (1 for a single repository). */
+  repoCount: number;
+  /** Repositories ranked by commits, when several are analyzed together. */
+  repos: RepoShare[];
+  /** Repositories whose very first commit falls in the period. */
+  newRepos: { name: string; dateKey: string }[];
   /** Ordered oldest first, for the growing-tree animation. */
   timeline: { time: number; author: string; paths: string[] }[];
 }
@@ -83,9 +100,10 @@ export function periodLabel(period: Period) {
 /** Commits matching the filters; merge commits are kept so they can be counted. */
 export function selectCommits(commits: Commit[], filters: Filters) {
   const [from, to] = periodRange(filters.period);
+  const emails = filters.emails?.length ? new Set(filters.emails) : filters.email ? new Set([filters.email]) : null;
   return commits.filter((c) => {
     const local = c.time + c.tz * 60_000;
-    return local >= from && local < to && (!filters.email || c.email === filters.email);
+    return local >= from && local < to && (!emails || emails.has(c.email));
   });
 }
 
@@ -103,6 +121,9 @@ export function computeStats(repoName: string, all: Commit[], filters: Filters, 
   const selected = selectCommits(all, filters);
   const commits = selected.filter((c) => c.parents <= 1);
   const merges = selected.length - commits.length;
+  // With several repositories, file paths are shown under their repository.
+  const multiRepo = new Set(all.map((c) => c.repo)).size > 1;
+  const perRepo = new Map<string, { commits: number; lines: number; langs: Map<string, { color: string; lines: number }> }>();
 
   const perDay = new Map<string, number>();
   const hours = new Array(24).fill(0);
@@ -121,6 +142,11 @@ export function computeStats(repoName: string, all: Commit[], filters: Filters, 
 
   for (const c of commits) {
     const p = localParts(c);
+    const repoEntry = c.repo ? perRepo.get(c.repo) ?? { commits: 0, lines: 0, langs: new Map() } : null;
+    if (repoEntry && c.repo) {
+      repoEntry.commits++;
+      perRepo.set(c.repo, repoEntry);
+    }
     perDay.set(p.dateKey, (perDay.get(p.dateKey) ?? 0) + 1);
     hours[p.hour]++;
     weekdays[p.weekday]++;
@@ -133,17 +159,25 @@ export function computeStats(repoName: string, all: Commit[], filters: Filters, 
       if (isNoise(f.path)) continue;
       added += f.added;
       removed += f.removed;
-      const entry = files.get(f.path) ?? { commits: 0, lines: 0 };
+      const key = multiRepo && c.repo ? `${c.repo}/${f.path}` : f.path;
+      const entry = files.get(key) ?? { commits: 0, lines: 0 };
       entry.commits++;
       entry.lines += f.added + f.removed;
-      files.set(f.path, entry);
+      files.set(key, entry);
       const lang = languageOf(f.path);
+      const weight = f.added + f.removed + (f.binary ? 0 : 1);
       const le = langLines.get(lang.name) ?? { color: lang.color, lines: 0 };
-      le.lines += f.added + f.removed + (f.binary ? 0 : 1);
+      le.lines += weight;
       langLines.set(lang.name, le);
+      if (repoEntry) {
+        const rl = repoEntry.langs.get(lang.name) ?? { color: lang.color, lines: 0 };
+        rl.lines += weight;
+        repoEntry.langs.set(lang.name, rl);
+      }
     }
     linesAdded += added;
     linesRemoved += removed;
+    if (repoEntry) repoEntry.lines += added + removed;
 
     const person = people.get(c.email) ?? { name: c.author, email: c.email, commits: 0, added: 0, removed: 0 };
     person.commits++;
@@ -260,12 +294,45 @@ export function computeStats(repoName: string, all: Commit[], filters: Filters, 
 
   const timeline = [...commits]
     .sort((a, b) => a.time - b.time)
-    .map((c) => ({ time: c.time, author: c.author, paths: (c.files ?? []).map((f) => f.path).filter((p) => !isNoise(p)) }));
+    .map((c) => ({
+      time: c.time,
+      author: c.author,
+      paths: (c.files ?? [])
+        .map((f) => f.path)
+        .filter((p) => !isNoise(p))
+        .map((p) => (multiRepo && c.repo ? `${c.repo}/${p}` : p)),
+    }));
+
+  const repos: RepoShare[] = multiRepo
+    ? [...perRepo.entries()]
+        .map(([name, r]) => {
+          const top = [...r.langs.entries()].filter(([n]) => n !== 'Outros').sort((a, b) => b[1].lines - a[1].lines)[0];
+          return { name, commits: r.commits, lines: r.lines, share: r.commits / total, language: top?.[0] ?? '', color: top?.[1].color ?? '#8b8b9a' };
+        })
+        .sort((a, b) => b.commits - a.commits || b.lines - a.lines)
+    : [];
+
+  // A repository is new when its first commit, by anyone, is inside the period.
+  const newRepos: { name: string; dateKey: string }[] = [];
+  if (multiRepo && filters.period.kind !== 'all') {
+    const [from, to] = periodRange(filters.period);
+    const first = new Map<string, Commit>();
+    for (const c of all) {
+      if (!c.repo) continue;
+      const f = first.get(c.repo);
+      if (!f || c.time < f.time) first.set(c.repo, c);
+    }
+    for (const [name, c] of first) {
+      const local = c.time + c.tz * 60_000;
+      if (local >= from && local < to && perRepo.has(name)) newRepos.push({ name, dateKey: localParts(c).dateKey });
+    }
+    newRepos.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  }
 
   return {
     repoName,
     periodLabel: periodLabel(filters.period),
-    authorLabel: filters.email ? authorName ?? filters.email : 'todo o time',
+    authorLabel: filters.emails?.length || filters.email ? authorName ?? filters.email ?? 'você' : 'todo o time',
     totalCommits: commits.length,
     merges,
     activeDays: perDay.size,
@@ -284,14 +351,39 @@ export function computeStats(repoName: string, all: Commit[], filters: Filters, 
     longestStreak,
     languages,
     topFiles,
-    contributors: [...people.values()].sort((a, b) => b.commits - a.commits).slice(0, 5),
+    contributors: mergeByName([...people.values()]).sort((a, b) => b.commits - a.commits).slice(0, 5),
     words: [...words.entries()].map(([word, count]) => ({ word, count })).sort((a, b) => b.count - a.count).slice(0, 24),
     biggestCommit: biggest,
     latestCommit: latest,
     shortestMessage: shortest,
     personality: personalityOf(hours, weekendShare, commits.length),
+    repoCount: multiRepo ? perRepo.size : 1,
+    repos,
+    newRepos,
     timeline,
   };
+}
+
+type Person = { name: string; email: string; commits: number; added: number; removed: number };
+
+/** The same person often commits with several emails (work, personal, GitHub noreply). */
+function mergeByName(people: Person[]) {
+  const byName = new Map<string, Person>();
+  for (const p of people) {
+    const key = p.name.trim().toLowerCase();
+    const prev = byName.get(key);
+    if (!prev) byName.set(key, { ...p });
+    else {
+      if (p.commits > prev.commits) {
+        prev.name = p.name;
+        prev.email = p.email;
+      }
+      prev.commits += p.commits;
+      prev.added += p.added;
+      prev.removed += p.removed;
+    }
+  }
+  return [...byName.values()];
 }
 
 function monthSpan(a: string, b: string) {

@@ -17,48 +17,82 @@ export function filesFromInput(list: FileList) {
     .map((file) => ({ path: file.webkitRelativePath, file }));
 }
 
-export function openRepo(source: WorkerSource, onProgress: (p: Progress) => void): Promise<Repo> {
-  const worker = new Worker(new URL('./reader.worker.ts', import.meta.url), { type: 'module' });
-  let pending: { resolve: (r: WorkerResponse) => void; reject: (e: Error) => void } | null = null;
+/**
+ * Owns one reader worker. Requests are queued, so several repositories can
+ * share the worker without their messages getting mixed up.
+ */
+export class RepoHost {
+  private worker = new Worker(new URL('./reader.worker.ts', import.meta.url), { type: 'module' });
+  private queue: Promise<unknown> = Promise.resolve();
+  private pending: { resolve: (r: WorkerResponse) => void; reject: (e: Error) => void; onProgress: (p: Progress) => void } | null = null;
+  private nextId = 0;
 
-  worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
-    const msg = ev.data;
-    if (msg.type === 'progress') onProgress(msg);
-    else if (msg.type === 'error') pending?.reject(new Error(msg.message));
-    else pending?.resolve(msg);
-  };
-  worker.onerror = (ev) => pending?.reject(new Error(ev.message || 'Falha no worker'));
-
-  const request = (req: WorkerRequest) =>
-    new Promise<WorkerResponse>((resolve, reject) => {
-      pending = { resolve, reject };
-      worker.postMessage(req);
-    });
-
-  return request({ type: 'open', source }).then((res) => {
-    if (res.type !== 'opened') throw new Error('Resposta inesperada');
-    const repo: Repo = {
-      name: res.name,
-      commits: res.commits,
-      async loadDiffs(commits, progress) {
-        const todo = commits.filter((c) => !c.files);
-        const byHash = new Map(todo.map((c) => [c.hash, c]));
-        const prev = onProgress;
-        onProgress = (p) => progress(p.done, p.total);
-        try {
-          const out = await request({ type: 'diff', hashes: todo.map((c) => c.hash) });
-          if (out.type !== 'diffs') throw new Error('Resposta inesperada');
-          for (const r of out.results) {
-            const c = byHash.get(r.hash);
-            if (c) c.files = r.files;
-          }
-        } finally {
-          onProgress = prev;
-        }
-      },
+  constructor() {
+    this.worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      const msg = ev.data;
+      if (msg.type === 'progress') this.pending?.onProgress(msg);
+      else if (msg.type === 'error') this.pending?.reject(new Error(msg.message));
+      else this.pending?.resolve(msg);
     };
-    return repo;
-  });
+    this.worker.onerror = (ev) => this.pending?.reject(new Error(ev.message || 'Falha no worker'));
+  }
+
+  newId() {
+    return `r${this.nextId++}`;
+  }
+
+  request(req: WorkerRequest, onProgress: (p: Progress) => void = () => {}): Promise<WorkerResponse> {
+    const run = () =>
+      new Promise<WorkerResponse>((resolve, reject) => {
+        this.pending = { resolve, reject, onProgress };
+        this.worker.postMessage(req);
+      }).finally(() => {
+        this.pending = null;
+      });
+    const result = this.queue.then(run, run);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  terminate() {
+    this.worker.terminate();
+  }
+}
+
+/**
+ * Opens a repository in a worker. Without a host, the repository gets a worker
+ * of its own that `dispose` terminates.
+ */
+export async function openRepo(source: WorkerSource, onProgress: (p: Progress) => void, shared?: RepoHost): Promise<Repo> {
+  const host = shared ?? new RepoHost();
+  const id = host.newId();
+  let res: WorkerResponse;
+  try {
+    res = await host.request({ type: 'open', id, source }, onProgress);
+  } catch (e) {
+    if (!shared) host.terminate();
+    throw e;
+  }
+  if (res.type !== 'opened') throw new Error('Resposta inesperada');
+  return {
+    name: res.name,
+    commits: res.commits,
+    async loadDiffs(commits, progress) {
+      const todo = commits.filter((c) => !c.files);
+      if (!todo.length) return;
+      const byHash = new Map(todo.map((c) => [c.hash, c]));
+      const out = await host.request({ type: 'diff', id, hashes: todo.map((c) => c.hash) }, (p) => progress(p.done, p.total));
+      if (out.type !== 'diffs') throw new Error('Resposta inesperada');
+      for (const r of out.results) {
+        const c = byHash.get(r.hash);
+        if (c) c.files = r.files;
+      }
+    },
+    dispose() {
+      if (shared) host.request({ type: 'close', id }).catch(() => {});
+      else host.terminate();
+    },
+  };
 }
 
 export const DEFAULT_CORS_PROXY = 'https://cors.isomorphic-git.org';

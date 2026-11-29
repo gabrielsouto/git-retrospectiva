@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, useRef, useState } from 'react';
+import { AccountLoading, AccountPick } from './components/Account';
+import { accountIdentity, fetchAccount, openAccount, parseAccountInput, type GhAccount, type GhRepo, type RepoStatus } from './git/github';
 import { demoRepo } from './git/demo';
 import {
   DEFAULT_CORS_PROXY,
@@ -22,22 +24,72 @@ type Screen =
   | { kind: 'home'; error?: string }
   | { kind: 'paste' }
   | { kind: 'loading'; progress: Progress }
+  | { kind: 'account'; account: GhAccount; repos: GhRepo[]; corsProxy: string }
+  | { kind: 'account-loading'; account: GhAccount; repos: GhRepo[]; statuses: RepoStatus[]; stopping: boolean }
   | { kind: 'setup'; repo: Repo }
   | { kind: 'story'; stats: Stats; repo: Repo };
 
 export function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'home' });
   const fileInput = useRef<HTMLInputElement>(null);
+  const stopRef = useRef(false);
+  const current = useRef<Repo | null>(null);
+
+  const goHome = (error?: string) => {
+    current.current?.dispose?.();
+    current.current = null;
+    setScreen({ kind: 'home', error });
+  };
 
   const load = async (fn: () => Promise<Repo>) => {
+    current.current?.dispose?.();
+    current.current = null;
     setScreen({ kind: 'loading', progress: { label: 'Abrindo o repositório', done: 0, total: 0 } });
     try {
       const repo = await fn();
+      current.current = repo;
       if (!repo.commits.length) throw new Error('Esse repositório ainda não tem commits.');
       setScreen({ kind: 'setup', repo });
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return setScreen({ kind: 'home' });
-      setScreen({ kind: 'home', error: e instanceof Error ? e.message : String(e) });
+      if (e instanceof DOMException && e.name === 'AbortError') return goHome();
+      goHome(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const onAccount = async (login: string, corsProxy: string) => {
+    setScreen({ kind: 'loading', progress: { label: `Buscando os repositórios de ${login}`, done: 0, total: 0 } });
+    try {
+      const { account, repos } = await fetchAccount(login);
+      setScreen({ kind: 'account', account, repos, corsProxy });
+    } catch (e) {
+      goHome(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const loadAccount = async (account: GhAccount, repos: GhRepo[], corsProxy: string) => {
+    current.current?.dispose?.();
+    current.current = null;
+    stopRef.current = false;
+    const statuses: RepoStatus[] = repos.map(() => ({ state: 'waiting' }));
+    let stopping = false;
+    const show = () => setScreen({ kind: 'account-loading', account, repos, statuses: [...statuses], stopping });
+    show();
+    try {
+      const repo = await openAccount(
+        account,
+        repos,
+        corsProxy,
+        (i, st) => {
+          statuses[i] = st;
+          stopping = stopRef.current;
+          show();
+        },
+        () => stopRef.current,
+      );
+      current.current = repo;
+      setScreen({ kind: 'setup', repo });
+    } catch (e) {
+      goHome(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -55,8 +107,14 @@ export function App() {
   };
 
   const onUrl = (input: string, corsProxy: string) => {
+    const login = parseAccountInput(input);
+    if (login) return onAccount(login, corsProxy);
     const url = normalizeRepoUrl(input);
-    if (!url) return setScreen({ kind: 'home', error: 'Não reconheci esse endereço. Use algo como dono/repositório ou https://github.com/dono/repositório.' });
+    if (!url)
+      return setScreen({
+        kind: 'home',
+        error: 'Não reconheci esse endereço. Use um usuário (dono), dono/repositório ou https://github.com/dono/repositório.',
+      });
     load(() => openRepo({ kind: 'url', url, corsProxy }, (progress) => setScreen({ kind: 'loading', progress })));
   };
 
@@ -70,12 +128,12 @@ export function App() {
     const selected = selectCommits(repo.commits, filters).filter((c) => c.parents <= 1);
     setScreen({ kind: 'loading', progress: { label: 'Analisando as mudanças', done: 0, total: selected.length } });
     try {
-      await repo.loadDiffs(selected, (done, total) =>
-        setScreen({ kind: 'loading', progress: { label: 'Analisando as mudanças', done, total } }),
+      await repo.loadDiffs(selected, (done, total, label) =>
+        setScreen({ kind: 'loading', progress: { label: label ?? 'Analisando as mudanças', done, total } }),
       );
       setScreen({ kind: 'story', repo, stats: computeStats(repo.name, repo.commits, filters, authorName) });
     } catch (e) {
-      setScreen({ kind: 'home', error: e instanceof Error ? e.message : String(e) });
+      goHome(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -102,7 +160,29 @@ export function App() {
           />
         )}
         {screen.kind === 'loading' && <Loading key="loading" progress={screen.progress} />}
-        {screen.kind === 'setup' && <Setup key="setup" repo={screen.repo} onStart={start} onBack={() => setScreen({ kind: 'home' })} />}
+        {screen.kind === 'account' && (
+          <AccountPick
+            key="account"
+            account={screen.account}
+            repos={screen.repos}
+            onBack={() => goHome()}
+            onStart={(repos) => loadAccount(screen.account, repos, screen.corsProxy)}
+          />
+        )}
+        {screen.kind === 'account-loading' && (
+          <AccountLoading
+            key="account-loading"
+            account={screen.account}
+            repos={screen.repos}
+            statuses={screen.statuses}
+            stopping={screen.stopping}
+            onStop={() => {
+              stopRef.current = true;
+              setScreen({ ...screen, stopping: true });
+            }}
+          />
+        )}
+        {screen.kind === 'setup' && <Setup key="setup" repo={screen.repo} onStart={start} onBack={() => goHome()} />}
       </AnimatePresence>
       {screen.kind === 'story' && (
         <StoryPlayer
@@ -174,15 +254,16 @@ function Home({
         ))}
       </h1>
       <p className="lead">
-        Escolha a pasta de um repositório na sua máquina, ou cole o endereço de um repositório público do GitHub, e assista a
-        uma retrospectiva animada no estilo Wrapped. Tudo é processado no seu navegador.
+        Escolha a pasta de um repositório na sua máquina, cole o endereço de um repositório público do GitHub ou digite um
+        usuário para juntar todos os repositórios da conta, e assista a uma retrospectiva animada no estilo Wrapped. Tudo é
+        processado no seu navegador.
       </p>
       <form className="url-form" onSubmit={submitUrl}>
         <input
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="github.com/dono/repositório"
-          aria-label="Endereço do repositório no GitHub"
+          placeholder="usuário ou dono/repositório"
+          aria-label="Usuário ou endereço do repositório no GitHub"
           spellCheck={false}
           autoCapitalize="off"
         />
@@ -299,23 +380,46 @@ function Loading({ progress }: { progress: Progress }) {
   );
 }
 
+const ME = '__me__';
+
 function Setup({ repo, onStart, onBack }: { repo: Repo; onStart: (repo: Repo, f: Filters, authorName?: string) => void; onBack: () => void }) {
   const years = useMemo(() => availableYears(repo.commits), [repo]);
   const authors = useMemo(() => authorsOf(repo.commits), [repo]);
+  const account = repo.account;
+  // Every email the account owner committed with, so "você" counts all of them.
+  const mine = useMemo(() => (account && !account.isOrg ? accountIdentity(account, authors) : []), [account, authors]);
   const [periodKey, setPeriodKey] = useState(() => String(years[0] ?? 'all'));
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => (mine.length ? ME : ''));
 
   const period: Period =
     periodKey === 'all' ? { kind: 'all' } : periodKey === 'last12' ? { kind: 'last12' } : { kind: 'year', year: Number(periodKey) };
-  const count = selectCommits(repo.commits, { period, email: email || null }).length;
+  const filters: Filters = email === ME ? { period, email: null, emails: mine } : { period, email: email || null };
+  const count = selectCommits(repo.commits, filters).length;
+  const authorName = email === ME ? account?.name || account?.login : authors.find((a) => a.email === email)?.name;
+  const mineCount = mine.length ? selectCommits(repo.commits, { period: { kind: 'all' }, email: null, emails: mine }).length : 0;
 
   return (
     <motion.main className="panel" {...page}>
-      <p className="kicker">Repositório carregado</p>
-      <h2>{repo.name}</h2>
+      <p className="kicker">{account ? (account.isOrg ? 'Organização carregada' : 'Conta carregada') : 'Repositório carregado'}</p>
+      <h2>{account ? account.name || account.login : repo.name}</h2>
       <p>
-        {fmt(repo.commits.length)} commits de {fmt(authors.length)} {authors.length === 1 ? 'pessoa' : 'pessoas'}.
+        {fmt(repo.commits.length)} commits de {fmt(authors.length)} {authors.length === 1 ? 'pessoa' : 'pessoas'}
+        {account ? ` em ${account.repos.length === 1 ? '1 repositório' : `${fmt(account.repos.length)} repositórios`}` : ''}.
       </p>
+      {account && account.failed.length > 0 && (
+        <details className="failed">
+          <summary>
+            {account.failed.length === 1 ? '1 repositório ficou de fora' : `${account.failed.length} repositórios ficaram de fora`}
+          </summary>
+          <ul>
+            {account.failed.map((f) => (
+              <li key={f.name}>
+                <strong>{f.name}</strong>: {f.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <label className="field">
         <span>Período</span>
         <select value={periodKey} onChange={(e) => setPeriodKey(e.target.value)}>
@@ -331,10 +435,15 @@ function Setup({ repo, onStart, onBack }: { repo: Repo; onStart: (repo: Repo, f:
       <label className="field">
         <span>De quem é a retrospectiva?</span>
         <select value={email} onChange={(e) => setEmail(e.target.value)}>
-          <option value="">Todo o time</option>
+          {mine.length > 0 && (
+            <option value={ME}>
+              Só os commits de @{account!.login} ({fmt(mineCount)})
+            </option>
+          )}
+          <option value="">{account ? 'Todo mundo que commitou' : 'Todo o time'}</option>
           {authors.map((a) => (
             <option key={a.email} value={a.email}>
-              {a.name} ({fmt(a.commits)})
+              {a.name} · {a.email} ({fmt(a.commits)})
             </option>
           ))}
         </select>
@@ -342,13 +451,9 @@ function Setup({ repo, onStart, onBack }: { repo: Repo; onStart: (repo: Repo, f:
       <p className="fine">{count ? `${fmt(count)} commits nesse recorte.` : 'Nenhum commit nesse recorte.'}</p>
       <div className="actions">
         <button className="btn ghost" onClick={onBack}>
-          Trocar repositório
+          {account ? 'Trocar conta' : 'Trocar repositório'}
         </button>
-        <button
-          className="btn primary"
-          disabled={!count}
-          onClick={() => onStart(repo, { period, email: email || null }, authors.find((a) => a.email === email)?.name)}
-        >
+        <button className="btn primary" disabled={!count} onClick={() => onStart(repo, filters, authorName)}>
           Começar a retrospectiva
         </button>
       </div>

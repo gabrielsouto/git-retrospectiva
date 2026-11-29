@@ -418,3 +418,94 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .home-glow { animation: none; }
 }
+
+/* ---------- Whole GitHub account ---------- */
+
+.panel.account { justify-content: flex-start; max-width: 720px; }
+.account-head { display: flex; align-items: center; gap: 16px; text-align: left; width: 100%; margin-bottom: 8px; }
+.account-head img { border-radius: 50%; border: 2px solid var(--border); flex: none; }
+.account-head h2 { margin: 0; font-size: clamp(1.6rem, 5vw, 2.4rem); }
+.account-head p { margin: 2px 0 0; color: var(--muted); }
+.account-head .kicker { margin: 0; }
+
+.account-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; width: 100%; margin: 8px 0 12px; }
+.field.inline { width: auto; margin-top: 0; }
+.field.inline select { padding: 8px 12px; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9rem; padding-bottom: 8px; cursor: pointer; }
+.account-bulk { margin-left: auto; display: flex; gap: 14px; padding-bottom: 8px; }
+.link { background: none; border: none; padding: 0; color: var(--accent); font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+.link:hover { text-decoration: underline; }
+
+.repo-list {
+  list-style: none;
+  padding: 4px;
+  margin: 0;
+  width: 100%;
+  max-height: min(48vh, 520px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.18);
+  text-align: left;
+}
+.repo-list li { border-radius: 12px; }
+.repo-list li + li { margin-top: 2px; }
+.repo-list label, .repo-list.status li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.repo-list label { cursor: pointer; }
+.repo-list li:hover { background: var(--panel); }
+.repo-list li.disabled { opacity: 0.45; }
+.repo-list li.disabled label { cursor: default; }
+.repo-list input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.repo-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.repo-main strong { overflow-wrap: anywhere; }
+.repo-main small { color: var(--muted); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; color: var(--muted); font-size: 0.8rem; flex: none; max-width: 45%; }
+.repo-tags em { font-style: normal; border: 1px solid var(--border); border-radius: 99px; padding: 0 8px; }
+.repo-tags em.warn { border-color: rgba(255, 216, 79, 0.6); color: var(--hot); }
+
+.panel.account .progress { width: 100%; margin: 12px 0 16px; }
+.repo-list.status { max-height: min(56vh, 600px); }
+.repo-list.status li.st-waiting, .repo-list.status li.st-skipped { opacity: 0.5; }
+.repo-list.status li.st-loading { background: var(--panel); }
+.repo-icon { width: 22px; height: 22px; flex: none; display: grid; place-items: center; font-weight: 700; }
+.repo-list.status li.st-done .repo-icon { color: var(--accent); }
+.repo-list.status li.st-failed .repo-icon, .repo-list.status li.st-failed small { color: var(--minus); }
+.mini-spin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.failed { width: 100%; text-align: left; color: var(--muted); font-size: 0.9rem; margin: 4px 0; }
+.failed summary { cursor: pointer; color: var(--hot); }
+.failed ul { margin: 8px 0 0; padding-left: 20px; }
+
+.ranking.repos .rank-name { display: flex; flex-direction: column; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; }
+.ranking.repos .rank-name small { font-weight: 500; font-size: 0.75rem; opacity: 0.9; }
+.ranking.repos li { grid-template-columns: 28px minmax(100px, 200px) 1fr 52px; }
+
+.sprouts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 20px; max-width: 640px; }
+.sprouts > span {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  text-align: left;
+}
+.sprouts small { color: var(--muted); font-size: 0.75rem; }
+
+@media (max-width: 560px) {
+  .account-bulk { margin-left: 0; }
+  .repo-tags { max-width: 40%; }
+  .repo-tags span:last-child { display: none; }
+}
+
+@container (max-width: 520px) {
+  .ranking.repos li { grid-template-columns: 22px 110px 1fr 44px; }
+}

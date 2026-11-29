@@ -1,6 +1,6 @@
 # Git Retrospectiva
 
-Um "Wrapped" para repositórios git: escolha a pasta de um projeto na sua máquina, ou cole o endereço de um repositório público do GitHub, e assista a uma retrospectiva animada, em slides no estilo stories, com os números do seu ano em commits.
+Um "Wrapped" para repositórios git: escolha a pasta de um projeto na sua máquina, cole o endereço de um repositório público do GitHub, ou digite um usuário ou organização do GitHub para juntar todos os repositórios públicos da conta, e assista a uma retrospectiva animada, em slides no estilo stories, com os números do seu ano em commits.
 
 Tudo roda no navegador. Com uma pasta local, o app lê a pasta `.git` ali mesmo e nada é enviado para servidor algum. Com um repositório do GitHub, o histórico é baixado direto para a memória do navegador (veja [Repositórios do GitHub](#repositórios-do-github)).
 
@@ -8,7 +8,8 @@ A retrospectiva pode ser baixada como imagem (o cartão final) ou como vídeo ve
 
 ## O que aparece na retrospectiva
 
-1. Abertura com o nome do repositório e o período
+1. Abertura com o nome do repositório (ou da conta) e o período
+1. Numa conta inteira: ranking dos repositórios com mais commits e os projetos que nasceram no período
 2. Total de commits, com confete
 3. Linhas adicionadas e removidas
 4. Calendário de atividade, dia a dia
@@ -24,7 +25,7 @@ A retrospectiva pode ser baixada como imagem (o cartão final) ou como vídeo ve
 14. A árvore de arquivos crescendo ao longo do tempo (inspirada no Gource)
 15. Cartão-resumo, que pode ser baixado como PNG
 
-Dá para filtrar por ano, últimos 12 meses ou todo o histórico, e por autor.
+Dá para filtrar por ano, últimos 12 meses ou todo o histórico, e por autor. Numa conta pessoal, a opção "Só os commits de @usuário" junta todos os emails com que a pessoa commitou (o noreply do GitHub e os que usam o mesmo nome do perfil).
 
 ## Como usar
 
@@ -40,6 +41,7 @@ npm run dev
 Abra o endereço mostrado e escolha uma das opções:
 
 - **Endereço do GitHub**: cole `dono/repositório` ou a URL do repositório e clique em **Abrir**.
+- **Conta inteira do GitHub**: digite só o usuário ou a organização (`gabrielsouto`, `@gabrielsouto` ou `github.com/gabrielsouto`). O app lista os repositórios públicos e você escolhe quais entram.
 - **Escolher pasta local**: selecione a pasta raiz do projeto (a que contém `.git`).
 
 - **Chrome e Edge** usam a File System Access API e leem só a pasta `.git`.
@@ -52,6 +54,18 @@ Abra o endereço mostrado e escolha uma das opções:
 O GitHub não libera CORS nos endpoints do git, então o navegador não consegue baixar um repositório sozinho. O download passa por um proxy CORS, por padrão o público do isomorphic-git (`https://cors.isomorphic-git.org`). Ele tem limite de uso e só serve para repositórios públicos; para uso frequente ou repositórios grandes, rode o seu (por exemplo com [@isomorphic-git/cors-proxy](https://github.com/isomorphic-git/cors-proxy)) e informe o endereço em **Proxy CORS** na tela inicial.
 
 Só o banco de dados do git é baixado (sem os arquivos de trabalho), com o histórico completo da branch padrão. Repositórios com dezenas de milhares de commits podem levar alguns minutos e usar bastante memória.
+
+### Conta inteira
+
+A lista de repositórios vem da API REST do GitHub, que aceita chamadas do navegador. Sem login, ela permite 60 consultas por hora por IP; listar uma conta gasta uma consulta para o perfil e uma a cada 100 repositórios, e o resultado fica guardado por 15 minutos na aba.
+
+Na tela de escolha:
+
+- Forks começam desmarcados (trazem o histórico do projeto original) e ficam escondidos até marcar **Mostrar forks**.
+- Repositórios acima de 50 MB começam desmarcados, e os vazios não podem ser escolhidos.
+- **Com atividade desde** esconde repositórios sem push desde o ano escolhido, o que poupa download quando a retrospectiva é de um ano só.
+
+Os repositórios são baixados um de cada vez, pelo mesmo proxy, num único worker, com o andamento de cada um na tela. Um repositório que falha fica de fora e aparece listado depois; **Parar e usar os já baixados** encerra a fila após o download atual. Commits repetidos em mais de um repositório contam uma vez, e os arquivos aparecem com o nome do repositório na frente (`app/src/index.ts`).
 
 ## Vídeo
 
@@ -72,7 +86,7 @@ O botão de download no topo da retrospectiva (ou **Baixar vídeo** no cartão f
 - O vídeo é capturado com `getDisplayMedia`, recortado com Region Capture (`CropTarget`) quando disponível (ou pelas coordenadas do quadro, nos outros navegadores) e codificado com WebCodecs.
 - Animações com [Motion](https://motion.dev/), confete com canvas-confetti, cartão exportado com html-to-image. O app respeita `prefers-reduced-motion`.
 
-Limitações: repositórios privados do GitHub não são suportados; clones rasos (`--depth`) e worktrees em que `.git` é um arquivo não são suportados. Só o histórico alcançável a partir de `HEAD` é lido.
+Limitações: repositórios privados do GitHub não são suportados (nem na análise de conta inteira); clones rasos (`--depth`) e worktrees em que `.git` é um arquivo não são suportados. Só o histórico alcançável a partir de `HEAD` é lido.
 
 ## Desenvolvimento
 
