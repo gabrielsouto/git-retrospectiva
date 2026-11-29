@@ -16,7 +16,7 @@ import {
 } from './git/loadRepo';
 import type { Repo } from './git/types';
 import { StoryPlayer } from './components/StoryPlayer';
-import { fmt } from './components/format';
+import { fmt, plural } from './components/format';
 import { authorsOf, availableYears, computeStats, selectCommits, type Filters, type Period, type Stats } from './stats/compute';
 import { buildSlides } from './slides/slides';
 
@@ -380,23 +380,50 @@ function Loading({ progress }: { progress: Progress }) {
   );
 }
 
-const ME = '__me__';
+/** "Ana", "Ana e Bruno", "Ana, Bruno e Carla", "Ana, Bruno e mais 3". */
+function joinNames(names: string[]) {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`;
+  return `${names.slice(0, 2).join(', ')} e mais ${names.length - 2}`;
+}
 
 function Setup({ repo, onStart, onBack }: { repo: Repo; onStart: (repo: Repo, f: Filters, authorName?: string) => void; onBack: () => void }) {
   const years = useMemo(() => availableYears(repo.commits), [repo]);
   const authors = useMemo(() => authorsOf(repo.commits), [repo]);
   const account = repo.account;
-  // Every email the account owner committed with, so "você" counts all of them.
+  // Every email the account owner committed with, so "só @login" counts all of them.
   const mine = useMemo(() => (account && !account.isOrg ? accountIdentity(account, authors) : []), [account, authors]);
+  const allEmails = useMemo(() => authors.map((a) => a.email), [authors]);
   const [periodKey, setPeriodKey] = useState(() => String(years[0] ?? 'all'));
-  const [email, setEmail] = useState(() => (mine.length ? ME : ''));
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(mine.length ? mine : allEmails));
+  const [query, setQuery] = useState('');
 
   const period: Period =
     periodKey === 'all' ? { kind: 'all' } : periodKey === 'last12' ? { kind: 'last12' } : { kind: 'year', year: Number(periodKey) };
-  const filters: Filters = email === ME ? { period, email: null, emails: mine } : { period, email: email || null };
-  const count = selectCommits(repo.commits, filters).length;
-  const authorName = email === ME ? account?.name || account?.login : authors.find((a) => a.email === email)?.name;
-  const mineCount = mine.length ? selectCommits(repo.commits, { period: { kind: 'all' }, email: null, emails: mine }).length : 0;
+  const everyone = picked.size === authors.length;
+  const filters: Filters = everyone ? { period, email: null } : { period, email: null, emails: [...picked] };
+  const count = picked.size ? selectCommits(repo.commits, filters).length : 0;
+  const isMine = mine.length > 0 && picked.size === mine.length && mine.every((e) => picked.has(e));
+  const names = [...new Set(authors.filter((a) => picked.has(a.email)).map((a) => a.name.trim()))];
+  const authorName = isMine ? account?.name || account?.login : joinNames(names);
+
+  // Commits per author in the chosen period, so the list matches the count below.
+  const inPeriod = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of selectCommits(repo.commits, { period, email: null })) m.set(c.email, (m.get(c.email) ?? 0) + 1);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo, periodKey]);
+  const q = query.trim().toLowerCase();
+  const shown = authors.filter((a) => !q || a.name.toLowerCase().includes(q) || a.email.includes(q));
+
+  const toggle = (email: string) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(email)) next.delete(email);
+      else next.add(email);
+      return next;
+    });
 
   return (
     <motion.main className="panel" {...page}>
@@ -432,28 +459,61 @@ function Setup({ repo, onStart, onBack }: { repo: Repo; onStart: (repo: Repo, f:
           <option value="all">Todo o histórico</option>
         </select>
       </label>
-      <label className="field">
-        <span>De quem é a retrospectiva?</span>
-        <select value={email} onChange={(e) => setEmail(e.target.value)}>
+      <div className="field">
+        <span>De quem é a retrospectiva? Marque uma ou mais pessoas.</span>
+        <div className="author-tools">
           {mine.length > 0 && (
-            <option value={ME}>
-              Só os commits de @{account!.login} ({fmt(mineCount)})
-            </option>
+            <button type="button" className={`chip ${isMine ? 'on' : ''}`} onClick={() => setPicked(new Set(mine))}>
+              Só @{account!.login}
+            </button>
           )}
-          <option value="">{account ? 'Todo mundo que commitou' : 'Todo o time'}</option>
-          {authors.map((a) => (
-            <option key={a.email} value={a.email}>
-              {a.name} · {a.email} ({fmt(a.commits)})
-            </option>
+          <button type="button" className={`chip ${everyone ? 'on' : ''}`} onClick={() => setPicked(new Set(allEmails))}>
+            {account ? 'Todo mundo' : 'Todo o time'}
+          </button>
+          <button type="button" className={`chip ${picked.size === 0 ? 'on' : ''}`} onClick={() => setPicked(new Set())}>
+            Ninguém
+          </button>
+          {authors.length > 8 && (
+            <input
+              className="author-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filtrar por nome ou email"
+              aria-label="Filtrar autores"
+              spellCheck={false}
+            />
+          )}
+        </div>
+        <ul className="repo-list authors">
+          {shown.map((a) => (
+            <li key={a.email}>
+              <label>
+                <input type="checkbox" checked={picked.has(a.email)} onChange={() => toggle(a.email)} />
+                <span className="repo-main">
+                  <strong>{a.name}</strong>
+                  <small>{a.email}</small>
+                </span>
+                <span className="repo-tags">
+                  <span>{plural(inPeriod.get(a.email) ?? 0, 'commit', 'commits')}</span>
+                </span>
+              </label>
+            </li>
           ))}
-        </select>
-      </label>
-      <p className="fine">{count ? `${fmt(count)} commits nesse recorte.` : 'Nenhum commit nesse recorte.'}</p>
+          {!shown.length && <li className="empty">Ninguém com esse nome ou email.</li>}
+        </ul>
+      </div>
+      <p className="fine">
+        {!picked.size
+          ? 'Marque ao menos uma pessoa.'
+          : count
+            ? `${fmt(count)} commits nesse recorte${everyone ? '' : `, de ${authorName}`}.`
+            : 'Nenhum commit nesse recorte.'}
+      </p>
       <div className="actions">
         <button className="btn ghost" onClick={onBack}>
           {account ? 'Trocar conta' : 'Trocar repositório'}
         </button>
-        <button className="btn primary" disabled={!count} onClick={() => onStart(repo, filters, authorName)}>
+        <button className="btn primary" disabled={!count} onClick={() => onStart(repo, filters, everyone ? undefined : authorName)}>
           Começar a retrospectiva
         </button>
       </div>

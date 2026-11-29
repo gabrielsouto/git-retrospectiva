@@ -25,7 +25,7 @@ A retrospectiva pode ser baixada como imagem (o cartão final) ou como vídeo ve
 14. A árvore de arquivos crescendo ao longo do tempo (inspirada no Gource)
 15. Cartão-resumo, que pode ser baixado como PNG
 
-Dá para filtrar por ano, últimos 12 meses ou todo o histórico, e por autor. Numa conta pessoal, a opção "Só os commits de @usuário" junta todos os emails com que a pessoa commitou (o noreply do GitHub e os que usam o mesmo nome do perfil).
+Dá para filtrar por ano, últimos 12 meses ou todo o histórico, e por autor: marque uma ou mais pessoas (cada email aparece separado, então dá para juntar, por exemplo, o email pessoal, o do trabalho e o do Claude). Numa conta pessoal, o atalho "Só @usuário" marca todos os emails com que a pessoa commitou (o noreply do GitHub e os que usam o mesmo nome do perfil).
 
 ## Como usar
 

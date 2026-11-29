@@ -129,7 +129,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .panel > p { color: var(--muted); }
 
 .field { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; margin-top: 16px; }
-.field span { font-size: 0.85rem; color: var(--muted); font-weight: 500; }
+.field > span { font-size: 0.85rem; color: var(--muted); font-weight: 500; }
 .field input, .field select, .field textarea {
   width: 100%;
   background: var(--panel);
@@ -509,3 +509,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @container (max-width: 520px) {
   .ranking.repos li { grid-template-columns: 22px 110px 1fr 44px; }
 }
+
+/* ---------- Author picker ---------- */
+
+.author-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 8px; }
+.chip {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 99px;
+  padding: 6px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chip:hover { background: rgba(255, 255, 255, 0.12); }
+.chip.on { background: var(--accent); color: #07140c; border-color: transparent; }
+.field .author-search { flex: 1; min-width: 160px; width: auto; padding: 6px 12px; border-radius: 99px; font-size: 0.85rem; }
+.repo-list.authors { max-height: min(36vh, 360px); }
+.repo-list.authors .repo-tags { max-width: none; }
+.repo-list li.empty { padding: 12px; color: var(--muted); }
